@@ -43,12 +43,13 @@ class UserResponse(BaseModel):
     preferred_industry: str
     watch_history: list[str]
     liked_movies: list[str]
+    watchlist: list[str] = Field(default_factory=list)
 
 
 # ── Interactions ──────────────────────────────────────────────────────────────
 class InteractionCreate(BaseModel):
     movie_id: str
-    type: Literal["like", "watch"]
+    type: Literal["like", "watch", "watchlist"]
 
 
 # ── Recommendations ───────────────────────────────────────────────────────────

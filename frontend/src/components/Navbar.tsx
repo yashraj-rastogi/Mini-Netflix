@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Search, User } from "lucide-react";
+import { Search, User, LogOut } from "lucide-react";
 import { motion } from "framer-motion";
 import { useUser } from "../context/UserContext";
 import IndustryToggle from "./IndustryToggle";
 
 const Navbar: React.FC = () => {
-  const { user, isGuest } = useUser();
+  const { user, isGuest, logout } = useUser();
   const [scrolled, setScrolled] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -49,6 +49,7 @@ const Navbar: React.FC = () => {
         <div className="hidden md:flex items-center gap-6 text-sm font-medium text-netflix-muted">
           <Link to="/" className="hover:text-white transition">Home</Link>
           <Link to="/search" className="hover:text-white transition">Browse</Link>
+          <Link to="/library" className="hover:text-white transition">My Library</Link>
         </div>
 
         {/* Industry toggle — center */}
@@ -84,14 +85,24 @@ const Navbar: React.FC = () => {
             </button>
           )}
 
-          {/* User */}
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-netflix-red flex items-center justify-center">
-              <User className="w-4 h-4 text-white" />
+          {/* User & Logout */}
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-full bg-netflix-red flex items-center justify-center">
+                <User className="w-4 h-4 text-white" />
+              </div>
+              <span className="text-netflix-light text-sm hidden md:block">
+                {isGuest ? "Guest" : user?.display_name}
+              </span>
             </div>
-            <span className="text-netflix-light text-sm hidden md:block">
-              {isGuest ? "Guest" : user?.display_name}
-            </span>
+            
+            <button
+              onClick={() => { logout(); navigate("/welcome"); }}
+              className="p-1.5 rounded-full hover:bg-white/10 text-netflix-muted hover:text-white transition"
+              title="Sign Out"
+            >
+              <LogOut className="w-4.5 h-4.5" />
+            </button>
           </div>
         </div>
       </div>

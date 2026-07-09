@@ -188,6 +188,7 @@ def write_to_db(df: pd.DataFrame) -> None:
             user_type TEXT NOT NULL DEFAULT 'guest',
             watch_history TEXT NOT NULL DEFAULT '[]',
             liked_movies TEXT NOT NULL DEFAULT '[]',
+            watchlist TEXT NOT NULL DEFAULT '[]',
             preferred_industry TEXT NOT NULL DEFAULT 'all',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )

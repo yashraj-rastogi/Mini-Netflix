@@ -1,0 +1,7 @@
+{
+  "RMSE": 1.8324,
+  "MAE": 1.5025,
+  "Precision@10": 0.0132,
+  "Recall@10": 0.0329,
+  "Catalog Coverage": 0.8881
+}

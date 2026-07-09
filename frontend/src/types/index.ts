@@ -27,6 +27,7 @@ export interface User {
   preferred_industry: "hollywood" | "bollywood" | "all";
   watch_history: string[];
   liked_movies: string[];
+  watchlist: string[];
 }
 
 export interface RecommendationResponse {

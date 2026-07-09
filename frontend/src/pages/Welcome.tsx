@@ -3,15 +3,25 @@ import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Play, UserPlus, ChevronRight } from "lucide-react";
 import { useUser } from "../context/UserContext";
+import { getRegisteredUsers } from "../api/client";
+import type { User } from "../types";
 
 const Welcome: React.FC = () => {
-  const { continueAsGuest } = useUser();
+  const { continueAsGuest, selectExistingUser } = useUser();
   const navigate = useNavigate();
   const [_hoveredCard, setHoveredCard] = useState<"guest" | "register" | null>(null);
+  const [existingUsers, setExistingUsers] = useState<User[]>([]);
+  const [showProfileSelector, setShowProfileSelector] = useState(false);
 
   // ── Mouse parallax state ─────────────────────────────────────────
   const [mouse, setMouse] = useState({ x: 0, y: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    getRegisteredUsers()
+      .then(setExistingUsers)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const handleMove = (e: MouseEvent) => {
@@ -39,6 +49,83 @@ const Welcome: React.FC = () => {
   const handleRegister = () => {
     navigate("/onboarding");
   };
+
+  if (showProfileSelector) {
+    return (
+      <div className="min-h-screen bg-netflix-black flex flex-col items-center justify-center relative overflow-hidden">
+        {/* Background image & overlays */}
+        <div className="absolute inset-0 z-0">
+          <img
+            src="/poster-wall.jpg"
+            alt=""
+            role="presentation"
+            className="w-full h-full object-cover object-center"
+            style={{ opacity: 0.15 }}
+          />
+        </div>
+        <div
+          className="absolute inset-0 z-0"
+          style={{
+            background:
+              "radial-gradient(ellipse at center, rgba(0,0,0,0.4) 0%, rgba(0,0,0,0.9) 100%)",
+          }}
+        />
+
+        <motion.div
+          className="relative z-10 text-center"
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.4 }}
+        >
+          <h1 className="font-display text-4xl md:text-5xl font-black text-white mb-10 tracking-wide">
+            Who's watching?
+          </h1>
+
+          <div className="flex flex-wrap justify-center gap-8 mb-12 max-w-3xl px-6">
+            {existingUsers.map((u, i) => {
+              const bgColors = ["bg-blue-600", "bg-red-600", "bg-green-600", "bg-yellow-600", "bg-purple-600"];
+              const colorClass = bgColors[i % bgColors.length];
+
+              return (
+                <motion.button
+                  key={u.user_id}
+                  onClick={() => {
+                    selectExistingUser(u);
+                    navigate("/");
+                  }}
+                  className="flex flex-col items-center group cursor-pointer"
+                  whileHover={{ y: -8 }}
+                  transition={{ type: "spring", stiffness: 300, damping: 20 }}
+                >
+                  <div
+                    className={`w-28 h-28 md:w-32 md:h-32 rounded-md ${colorClass} flex items-center justify-center
+                               border-2 border-transparent group-hover:border-white transition-all duration-200 shadow-lg`}
+                  >
+                    <span className="text-white text-5xl font-display font-bold">
+                      {u.display_name.charAt(0).toUpperCase()}
+                    </span>
+                  </div>
+                  <span className="mt-4 text-netflix-muted group-hover:text-white text-base font-medium transition-colors">
+                    {u.display_name}
+                  </span>
+                  <span className="text-[10px] text-netflix-muted opacity-60">
+                    {u.preferred_industry === "all" ? "All Vibe" : u.preferred_industry === "bollywood" ? "Bollywood" : "Hollywood"}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
+
+          <button
+            onClick={() => setShowProfileSelector(false)}
+            className="px-6 py-2 border border-netflix-muted text-netflix-muted hover:border-white hover:text-white transition font-medium tracking-wide uppercase text-sm rounded-md"
+          >
+            Cancel
+          </button>
+        </motion.div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -206,6 +293,20 @@ const Welcome: React.FC = () => {
           </div>
         </motion.button>
       </motion.div>
+
+      {/* ── Existing User Profile Link ────────────────────────────── */}
+      {existingUsers.length > 0 && (
+        <motion.button
+          onClick={() => setShowProfileSelector(true)}
+          className="relative z-10 mt-6 text-netflix-red hover:text-white font-semibold transition text-sm flex items-center gap-1.5 cursor-pointer"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 0.5 }}
+        >
+          <span>Already have an account? Sign In</span>
+          <ChevronRight className="w-4 h-4" />
+        </motion.button>
+      )}
 
       {/* ── Footer tagline ───────────────────────────────────────────── */}
       <motion.p

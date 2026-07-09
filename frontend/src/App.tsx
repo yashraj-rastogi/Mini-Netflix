@@ -5,6 +5,7 @@ import Welcome from "./pages/Welcome";
 import Onboarding from "./pages/Onboarding";
 import Home from "./pages/Home";
 import Search from "./pages/Search";
+import Library from "./pages/Library";
 
 // Guard: redirect to /welcome if user is not set
 const RequireUser: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -30,6 +31,14 @@ const AppRoutes: React.FC = () => (
       element={
         <RequireUser>
           <Search />
+        </RequireUser>
+      }
+    />
+    <Route
+      path="/library"
+      element={
+        <RequireUser>
+          <Library />
         </RequireUser>
       }
     />

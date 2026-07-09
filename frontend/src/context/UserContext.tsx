@@ -9,10 +9,14 @@ interface UserContextValue {
   setIndustry: (i: Industry) => void;
   login: (displayName: string, preferredIndustry: Industry, likedMovies: string[]) => Promise<void>;
   continueAsGuest: () => void;
+  selectExistingUser: (existingUser: User) => void;
+  logout: () => void;
   likeMovie: (movieId: string) => Promise<void>;
   watchMovie: (movieId: string) => Promise<void>;
+  addToWatchlist: (movieId: string) => Promise<void>;
   hasLiked: (movieId: string) => boolean;
   hasWatched: (movieId: string) => boolean;
+  hasWatchlisted: (movieId: string) => boolean;
 }
 
 const UserContext = createContext<UserContextValue | null>(null);
@@ -65,8 +69,18 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
       preferred_industry: "all",
       watch_history: [],
       liked_movies: [],
+      watchlist: [],
     };
     setUser(guestUser);
+  }, []);
+
+  const selectExistingUser = useCallback((existingUser: User) => {
+    setUser(existingUser);
+    setIndustry(existingUser.preferred_industry as Industry);
+  }, []);
+
+  const logout = useCallback(() => {
+    setUser(null);
   }, []);
 
   const likeMovie = useCallback(async (movieId: string) => {
@@ -90,10 +104,28 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const history = prev.watch_history.includes(movieId)
         ? prev.watch_history
         : [...prev.watch_history, movieId];
-      return { ...prev, watch_history: history };
+      // Auto-remove from watchlist when movie is watched
+      const watchlist = prev.watchlist ? prev.watchlist.filter(id => id !== movieId) : [];
+      return { ...prev, watch_history: history, watchlist };
     });
     if (!isGuest) {
       await recordInteraction(user.user_id, movieId, "watch").catch(() => {});
+    }
+  }, [user, isGuest]);
+
+  const addToWatchlist = useCallback(async (movieId: string) => {
+    if (!user) return;
+    setUser(prev => {
+      if (!prev) return prev;
+      const watchlist = prev.watchlist ? (
+        prev.watchlist.includes(movieId)
+          ? prev.watchlist.filter(id => id !== movieId)
+          : [...prev.watchlist, movieId]
+      ) : [movieId];
+      return { ...prev, watchlist };
+    });
+    if (!isGuest) {
+      await recordInteraction(user.user_id, movieId, "watchlist").catch(() => {});
     }
   }, [user, isGuest]);
 
@@ -105,11 +137,15 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return user?.watch_history.includes(movieId) ?? false;
   }, [user]);
 
+  const hasWatchlisted = useCallback((movieId: string) => {
+    return user?.watchlist?.includes(movieId) ?? false;
+  }, [user]);
+
   return (
     <UserContext.Provider value={{
       user, isGuest, industry, setIndustry,
-      login, continueAsGuest,
-      likeMovie, watchMovie, hasLiked, hasWatched,
+      login, continueAsGuest, selectExistingUser, logout,
+      likeMovie, watchMovie, addToWatchlist, hasLiked, hasWatched, hasWatchlisted,
     }}>
       {children}
     </UserContext.Provider>

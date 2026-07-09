@@ -59,7 +59,18 @@ export const getUserProfile = async (userId: string): Promise<User> => {
 export const recordInteraction = async (
   userId: string,
   movieId: string,
-  type: "like" | "watch"
+  type: "like" | "watch" | "watchlist"
 ): Promise<void> => {
   await api.post(`/users/${userId}/interactions`, { movie_id: movieId, type });
+};
+
+export const getRegisteredUsers = async (): Promise<User[]> => {
+  const { data } = await api.get("/users");
+  return data;
+};
+
+export const getBulkMovies = async (movieIds: string[]): Promise<MovieSummary[]> => {
+  if (!movieIds || movieIds.length === 0) return [];
+  const { data } = await api.post("/movies/bulk", movieIds);
+  return data;
 };

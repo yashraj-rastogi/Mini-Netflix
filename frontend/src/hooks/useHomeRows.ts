@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import type { MovieSummary } from "../types";
 import type { Industry } from "../types";
-import { getTrending, getMoviesByGenre, getRecommendationsForUser } from "../api/client";
+import { getTrending, getMoviesByGenre, getRecommendationsForUser, getBulkMovies } from "../api/client";
 
 interface Row {
   title: string;
@@ -11,7 +11,12 @@ interface Row {
 
 const GENRES = ["Action", "Drama", "Thriller", "Comedy", "Science Fiction", "Romance", "Horror"];
 
-export function useHomeRows(industry: Industry, userId?: string) {
+export function useHomeRows(
+  industry: Industry,
+  userId?: string,
+  likedIds: string[] = [],
+  watchIds: string[] = []
+) {
   const [rows, setRows] = useState<Row[]>([]);
 
   useEffect(() => {
@@ -22,6 +27,8 @@ export function useHomeRows(industry: Industry, userId?: string) {
       const initial: Row[] = [
         { title: "🔥 Trending Now", movies: [], loading: true },
         ...(userId ? [{ title: "✨ For You", movies: [], loading: true }] : []),
+        ...(likedIds.length > 0 ? [{ title: "❤️ My Liked Movies", movies: [], loading: true }] : []),
+        ...(watchIds.length > 0 ? [{ title: "👁️ Watch History", movies: [], loading: true }] : []),
         ...GENRES.map(g => ({ title: g, movies: [], loading: true })),
       ];
       if (!cancelled) setRows(initial);
@@ -37,6 +44,22 @@ export function useHomeRows(industry: Industry, userId?: string) {
         const forYou = await getRecommendationsForUser(userId, 20).catch(() => null);
         if (!cancelled && forYou) {
           setRows(prev => prev.map(r => r.title === "✨ For You" ? { ...r, movies: forYou.movies, loading: false } : r));
+        }
+      }
+
+      // Liked Movies
+      if (likedIds.length > 0) {
+        const likedMovies = await getBulkMovies(likedIds).catch(() => []);
+        if (!cancelled) {
+          setRows(prev => prev.map(r => r.title === "❤️ My Liked Movies" ? { ...r, movies: likedMovies, loading: false } : r));
+        }
+      }
+
+      // Watch History
+      if (watchIds.length > 0) {
+        const watchedMovies = await getBulkMovies(watchIds).catch(() => []);
+        if (!cancelled) {
+          setRows(prev => prev.map(r => r.title === "👁️ Watch History" ? { ...r, movies: watchedMovies, loading: false } : r));
         }
       }
 
@@ -59,7 +82,7 @@ export function useHomeRows(industry: Industry, userId?: string) {
 
     loadRows();
     return () => { cancelled = true; };
-  }, [industry, userId]);
+  }, [industry, userId, JSON.stringify(likedIds), JSON.stringify(watchIds)]);
 
   return rows;
 }

@@ -129,7 +129,7 @@ def evaluate_cf_rmse() -> dict:
     )
 
     # V: movie latent factors  (n_movies × n_components)
-    V = svd.components_.T          # shape: (n_movies, n_components)
+    V = artifact.get("movie_factors")
     # U: derive user latent factors from training interactions
     user_factors = train_mat.dot(V)  # shape: (n_users, n_components)
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Star, Heart, Check, ChevronRight } from "lucide-react";
+import { X, Star, Heart, Check, ChevronRight, Plus, Minus } from "lucide-react";
 import type { MovieSummary, MovieDetail } from "../types";
 import { getMovieDetail, getSimilarMovies } from "../api/client";
 import { useUser } from "../context/UserContext";
@@ -16,7 +16,7 @@ const MovieModal: React.FC<Props> = ({ movie, onClose, onMovieClick }) => {
   const [detail, setDetail] = useState<MovieDetail | null>(null);
   const [similar, setSimilar] = useState<MovieSummary[]>([]);
   const [loading, setLoading] = useState(false);
-  const { hasLiked, hasWatched, likeMovie, watchMovie } = useUser();
+  const { hasLiked, hasWatched, hasWatchlisted, likeMovie, watchMovie, addToWatchlist } = useUser();
 
   useEffect(() => {
     if (!movie) return;
@@ -128,6 +128,18 @@ const MovieModal: React.FC<Props> = ({ movie, onClose, onMovieClick }) => {
                 >
                   <Check className="w-4 h-4" />
                   {hasWatched(movie.movie_id) ? "Watched" : "Mark Watched"}
+                </button>
+
+                <button
+                  onClick={() => addToWatchlist(movie.movie_id)}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-md text-sm font-semibold transition
+                              ${hasWatchlisted(movie.movie_id)
+                                ? "bg-blue-600 text-white"
+                                : "bg-white/10 text-white hover:bg-white/20"}`}
+                  aria-label={hasWatchlisted(movie.movie_id) ? "Remove from watchlist" : "Add to watchlist"}
+                >
+                  {hasWatchlisted(movie.movie_id) ? <Minus className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                  {hasWatchlisted(movie.movie_id) ? "Watchlisted" : "Watchlist"}
                 </button>
               </div>
 

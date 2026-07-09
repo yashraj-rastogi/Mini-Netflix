@@ -19,6 +19,8 @@ from database import (
     create_user,
     update_user_interaction,
     get_all_movie_ids,
+    get_all_registered_users,
+    get_movies_by_ids,
 )
 from models import (
     MovieSummary,
@@ -77,6 +79,13 @@ def movie_detail(movie_id: str):
     if not movie:
         raise HTTPException(status_code=404, detail=f"Movie '{movie_id}' not found.")
     return MovieDetail(**{k: movie.get(k, "") for k in MovieDetail.model_fields}, genres=movie.get("genres", []), cast=movie.get("cast", []), keywords=movie.get("keywords", []))
+
+
+@router.post("/movies/bulk", response_model=list[MovieSummary], tags=["Movies"])
+def get_bulk_movies(movie_ids: list[str]):
+    """Returns movie summary list for a set of movie IDs."""
+    movies = get_movies_by_ids(movie_ids)
+    return [_to_summary(m) for m in movies]
 
 
 # ── Recommendations ────────────────────────────────────────────────────────────
@@ -169,6 +178,13 @@ def register_user(body: UserCreate):
         liked_movies=body.liked_movies,
     )
     return UserResponse(**user)
+
+
+@router.get("/users", response_model=list[UserResponse], tags=["Users"])
+def list_registered_users():
+    """List all registered users."""
+    users = get_all_registered_users()
+    return [UserResponse(**u) for u in users]
 
 
 @router.get("/users/{user_id}", response_model=UserResponse, tags=["Users"])

@@ -9,7 +9,12 @@ import { useHomeRows } from "../hooks/useHomeRows";
 
 const Home: React.FC = () => {
   const { user, industry } = useUser();
-  const rows = useHomeRows(industry, user?.user_type === "registered" ? user.user_id : undefined);
+  const rows = useHomeRows(
+    industry,
+    user?.user_type === "registered" ? user.user_id : undefined,
+    user?.liked_movies,
+    user?.watch_history
+  );
   const [selectedMovie, setSelectedMovie] = useState<MovieSummary | null>(null);
 
   // Hero movies: use trending row (first non-empty row with backdrop)
