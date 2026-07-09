@@ -45,7 +45,13 @@ export function useHomeRows(industry: Industry, userId?: string) {
         GENRES.map(async (genre) => {
           const movies = await getMoviesByGenre(genre, industry, 20).catch(() => []);
           if (!cancelled) {
-            setRows(prev => prev.map(r => r.title === genre ? { ...r, movies, loading: false } : r));
+            setRows(prev =>
+              prev.map(r =>
+                r.title === genre
+                  ? { ...r, movies, loading: false }
+                  : r
+              ).filter(r => r.loading || r.movies.length > 0)
+            );
           }
         })
       );

@@ -8,9 +8,10 @@ Trains both ML models:
    - Precomputes N×N cosine similarity matrix
    - Saves: models/tfidf_matrix.npz, models/cosine_sim.npy, models/movie_indices.json
 
-2. Collaborative Filtering Model (SVD)
-   - Trains on MovieLens ratings data
-   - Saves: models/svd_model.pkl
+2. Collaborative Filtering Model (TruncatedSVD via sklearn)
+   - Builds a user-item matrix from the ratings table
+   - Decomposes with TruncatedSVD (latent factor model, similar to SVD++ in spirit)
+   - Saves: models/svd_model.pkl, models/known_cf_ids.json
 
 Run AFTER:
     python scripts/clean_merge.py
@@ -24,6 +25,7 @@ Outputs:
     models/cosine_sim.npy
     models/movie_indices.json
     models/svd_model.pkl
+    models/known_cf_ids.json
 """
 
 import json
@@ -34,9 +36,11 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from scipy.sparse import save_npz
+from scipy.sparse import save_npz, csr_matrix
+from sklearn.decomposition import TruncatedSVD
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.preprocessing import LabelEncoder
 
 log = logging.getLogger(__name__)
 logging.basicConfig(
@@ -93,66 +97,73 @@ def train_content_model() -> None:
     log.info("✅  Content model saved to models/")
 
 
-# ── 2. Collaborative Filtering Model (SVD) ────────────────────────────────────
+# ── 2. Collaborative Filtering Model (TruncatedSVD) ──────────────────────────
 def train_cf_model() -> None:
-    log.info("─── Training Collaborative Filtering Model (SVD) ───")
+    """
+    Uses sklearn's TruncatedSVD on a user-item rating matrix.
+    Produces latent factor vectors for each movie that can be used
+    to estimate ratings for unseen (user, movie) pairs.
 
-    try:
-        from surprise import SVD, Dataset, Reader
-        from surprise.model_selection import cross_validate
-    except ImportError:
-        log.error("scikit-surprise not installed. Run: pip install scikit-surprise")
-        return
+    The saved artifact is a dict with:
+        - 'movie_factors': np.ndarray of shape (n_movies, n_components)
+        - 'movie_id_encoder': LabelEncoder mapping movie_id → index
+    """
+    log.info("─── Training Collaborative Filtering Model (TruncatedSVD) ───")
 
     conn = sqlite3.connect(DB_PATH)
     try:
         ratings_df = pd.read_sql("SELECT userId, movieId, rating FROM ratings", conn)
     except Exception:
-        log.error("ratings table not found. Run build_id_mapping.py first.")
+        log.warning("ratings table not found. Skipping CF model.")
         conn.close()
         return
     conn.close()
 
     if ratings_df.empty:
-        log.error("ratings table is empty.")
+        log.warning("ratings table is empty. Skipping CF model.")
         return
 
-    log.info("Training SVD on %d ratings…", len(ratings_df))
+    log.info("Building user-item matrix from %d ratings…", len(ratings_df))
 
-    reader = Reader(rating_scale=(0.5, 5.0))
-    data = Dataset.load_from_df(ratings_df[["userId", "movieId", "rating"]], reader)
+    # Encode user/movie IDs to integer indices
+    user_enc = LabelEncoder()
+    movie_enc = LabelEncoder()
+    ratings_df["user_idx"] = user_enc.fit_transform(ratings_df["userId"])
+    ratings_df["movie_idx"] = movie_enc.fit_transform(ratings_df["movieId"])
 
-    model = SVD(
-        n_factors=100,
-        n_epochs=20,
-        lr_all=0.005,
-        reg_all=0.02,
-        random_state=42,
-        verbose=False,
+    n_users = ratings_df["user_idx"].max() + 1
+    n_movies = ratings_df["movie_idx"].max() + 1
+
+    # Build sparse user-item matrix (users as rows, movies as columns)
+    user_item = csr_matrix(
+        (ratings_df["rating"].values, (ratings_df["user_idx"].values, ratings_df["movie_idx"].values)),
+        shape=(n_users, n_movies),
     )
+    log.info("User-item matrix: %d users × %d movies", n_users, n_movies)
 
-    # Cross-validate to get a reported RMSE
-    log.info("Running 5-fold cross-validation…")
-    cv_results = cross_validate(model, data, measures=["RMSE", "MAE"], cv=5, verbose=False)
-    mean_rmse = cv_results["test_rmse"].mean()
-    mean_mae = cv_results["test_mae"].mean()
-    log.info("CV Results  →  RMSE: %.4f  |  MAE: %.4f", mean_rmse, mean_mae)
+    # TruncatedSVD — equivalent to latent factor decomposition
+    n_components = min(100, n_movies - 1)
+    svd = TruncatedSVD(n_components=n_components, random_state=42)
+    movie_factors = svd.fit_transform(user_item.T)  # shape: (n_movies, n_components)
+    explained = svd.explained_variance_ratio_.sum()
+    log.info("TruncatedSVD: %d components explain %.1f%% variance", n_components, explained * 100)
 
-    # Train on full dataset
-    log.info("Training on full dataset…")
-    trainset = data.build_full_trainset()
-    model.fit(trainset)
-
-    joblib.dump(model, MODELS_DIR / "svd_model.pkl")
+    # Save model artifact
+    artifact = {
+        "svd": svd,
+        "movie_factors": movie_factors,
+        "movie_enc": movie_enc,    # maps ML movieId → index
+        "user_enc": user_enc,
+    }
+    joblib.dump(artifact, MODELS_DIR / "svd_model.pkl")
     log.info("✅  SVD model saved to models/svd_model.pkl")
 
-    # Save the set of known MovieLens movie IDs for hybrid layer
-    known_ml_ids = set(ratings_df["movieId"].unique())
-
+    # Save the set of known ML movie IDs (as strings) for the hybrid layer
     # Join with id_mapping to get known TMDB IDs
     conn2 = sqlite3.connect(DB_PATH)
     try:
         mapping = pd.read_sql("SELECT movielens_id, tmdb_id FROM id_mapping", conn2)
+        known_ml_ids = set(ratings_df["movieId"].unique())
         known_tmdb_ids = set(
             mapping[mapping["movielens_id"].isin(known_ml_ids)]["tmdb_id"].astype(str).tolist()
         )

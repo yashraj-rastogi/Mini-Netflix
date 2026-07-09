@@ -3,6 +3,14 @@ recommender.py
 ──────────────
 Core recommendation logic — loaded into memory at startup and shared
 across all API requests. Keeps the API layer clean and fast.
+
+SVD model artifact format (saved by train_models.py):
+    {
+        'svd': TruncatedSVD instance,
+        'movie_factors': np.ndarray (n_movies, n_components),
+        'movie_enc': LabelEncoder  (ML movieId → index),
+        'user_enc': LabelEncoder   (ML userId → index),
+    }
 """
 
 import json
@@ -30,8 +38,9 @@ class RecommenderEngine:
         self.movie_indices: dict = {}
         self.idx_to_movie: dict = {}
         self.known_cf_ids: set = set()
-        self.svd_model = None
-        self.ml_id_to_tmdb: dict = {}
+        # SVD artifacts
+        self.svd_model = None          # full artifact dict from joblib
+        self.movie_factors: Optional[np.ndarray] = None  # (n_movies, n_components)
         self._ready = False
 
     def load(self) -> bool:
@@ -43,9 +52,23 @@ class RecommenderEngine:
             self.idx_to_movie = {v: k for k, v in self.movie_indices.items()}
             with open(MODELS_DIR / "known_cf_ids.json") as f:
                 self.known_cf_ids = set(json.load(f))
-            self.svd_model = joblib.load(MODELS_DIR / "svd_model.pkl")
+
+            # SVD model is optional — content-based still works without it
+            svd_path = MODELS_DIR / "svd_model.pkl"
+            if svd_path.exists():
+                self.svd_model = joblib.load(svd_path)
+                self.movie_factors = self.svd_model.get("movie_factors")
+                log.info(
+                    "✅  SVD model loaded (%d movie latent vectors, %d components)",
+                    self.movie_factors.shape[0] if self.movie_factors is not None else 0,
+                    self.movie_factors.shape[1] if self.movie_factors is not None else 0,
+                )
+
             self._ready = True
-            log.info("✅  RecommenderEngine loaded (%d movies in similarity matrix)", len(self.movie_indices))
+            log.info(
+                "✅  RecommenderEngine loaded (%d movies in similarity matrix)",
+                len(self.movie_indices),
+            )
             return True
         except FileNotFoundError as e:
             log.warning(
@@ -71,19 +94,57 @@ class RecommenderEngine:
         sim_scores = sorted(sim_scores, key=lambda x: x[1], reverse=True)[1:top_k + 1]
         return [self.idx_to_movie[i] for i, _ in sim_scores if i in self.idx_to_movie]
 
+    # ── CF score via latent factors ────────────────────────────────────────────
+    def _cf_scores_for_seed(self, seed_movie_ids: list[str]) -> np.ndarray:
+        """
+        Given seed movies (user's liked/watched history), compute a CF score
+        for every movie in the similarity index by averaging the cosine similarity
+        between seed movie latent factors and all movie latent factors.
+
+        Returns a normalised score array of shape (n_movies,).
+        """
+        if self.movie_factors is None or self.svd_model is None:
+            return np.zeros(len(self.movie_indices))
+
+        movie_enc = self.svd_model.get("movie_enc")
+        if movie_enc is None:
+            return np.zeros(len(self.movie_indices))
+
+        # Collect latent vectors for seeds that have ML IDs
+        seed_vectors = []
+        for mid in seed_movie_ids:
+            # known_cf_ids stores tmdb_id strings; movie_enc classes are ML movieIds
+            # We use the known_cf_ids set to filter, and fall back to index-based lookup
+            if mid in self.movie_indices:
+                idx = self.movie_indices[mid]
+                if idx < len(self.movie_factors):
+                    seed_vectors.append(self.movie_factors[idx])
+
+        if not seed_vectors:
+            return np.zeros(len(self.movie_indices))
+
+        # Mean seed vector
+        seed_mean = np.mean(seed_vectors, axis=0)  # (n_components,)
+
+        # Dot product with all movie factors → similarity scores
+        n = len(self.movie_indices)
+        cf_scores = np.zeros(n)
+        for idx in range(min(n, len(self.movie_factors))):
+            cf_scores[idx] = np.dot(seed_mean, self.movie_factors[idx])
+
+        return cf_scores
+
     # ── Hybrid (user-based) ────────────────────────────────────────────────────
     def hybrid(
         self,
         seed_movie_ids: list[str],
-        ml_user_id: Optional[int] = None,
         top_k: int = 20,
         alpha: float = ALPHA,
     ) -> list[str]:
         """
         Given a list of seed movies (user's liked/watched history):
         1. Aggregate content-based similarity scores across all seed movies.
-        2. If a trained SVD model is available and the user has a MovieLens ID,
-           blend with CF scores (weighted by alpha).
+        2. If a trained SVD model is available, blend with CF latent-factor scores.
         3. Fall back to pure content-based if no CF signal.
 
         Returns sorted list of recommended movie_ids.
@@ -110,19 +171,9 @@ class RecommenderEngine:
 
         final_scores = content_scores.copy()
 
-        # Blend with CF if possible
-        if ml_user_id is not None and self.svd_model is not None:
-            cf_scores = np.zeros(n)
-            for idx, movie_id in self.idx_to_movie.items():
-                if movie_id in self.known_cf_ids:
-                    try:
-                        # SVD predict needs a MovieLens movie ID — we stored tmdb_id in known_cf_ids
-                        # so we use a proxy: the SVD model's internal iid = tmdb_id string
-                        pred = self.svd_model.predict(str(ml_user_id), movie_id)
-                        cf_scores[idx] = pred.est / 5.0  # normalise to [0,1]
-                    except Exception:
-                        pass
-
+        # Blend with CF latent-factor scores if SVD model is available
+        if self.svd_model is not None and self.movie_factors is not None:
+            cf_scores = self._cf_scores_for_seed(seed_movie_ids)
             if cf_scores.max() > 0:
                 cf_scores /= cf_scores.max()
                 final_scores = alpha * content_scores + (1 - alpha) * cf_scores

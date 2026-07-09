@@ -28,7 +28,17 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return null;
     }
   });
-  const [industry, setIndustry] = useState<Industry>("all");
+  const [industry, setIndustry] = useState<Industry>(() => {
+    // Restore industry preference from persisted user on load
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        const u = JSON.parse(stored);
+        return (u.preferred_industry as Industry) || "all";
+      }
+    } catch {}
+    return "all";
+  });
 
   // Persist user to localStorage
   useEffect(() => {

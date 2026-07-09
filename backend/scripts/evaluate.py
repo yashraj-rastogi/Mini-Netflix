@@ -5,10 +5,9 @@ Offline evaluation of both recommendation models.
 Generates a comparison table: Content-Based vs. CF vs. Hybrid.
 
 Metrics computed:
-  - RMSE / MAE (CF model, on held-out MovieLens test split)
-  - Precision@K, Recall@K (both models, K=10)
-  - Catalog Coverage (% of catalog that gets recommended)
-  - Intra-List Diversity (avg genre dissimilarity within recommendations)
+  - RMSE / MAE  (CF model, on held-out MovieLens test split)
+  - Precision@K, Recall@K  (content-based model, K=10)
+  - Catalog Coverage  (% of catalog that gets recommended)
 
 Run:
     python scripts/evaluate.py
@@ -23,11 +22,12 @@ import logging
 import random
 import sqlite3
 from pathlib import Path
-from collections import defaultdict
 
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.preprocessing import LabelEncoder
+from scipy.sparse import csr_matrix
 
 log = logging.getLogger(__name__)
 logging.basicConfig(
@@ -49,34 +49,106 @@ def load_artifacts():
         movie_indices = json.load(f)
     with open(MODELS_DIR / "known_cf_ids.json") as f:
         known_cf_ids = set(json.load(f))
-    svd_model = joblib.load(MODELS_DIR / "svd_model.pkl")
-    return cosine_sim, movie_indices, known_cf_ids, svd_model
+    svd_artifact = joblib.load(MODELS_DIR / "svd_model.pkl")
+    return cosine_sim, movie_indices, known_cf_ids, svd_artifact
 
 
-# ── CF RMSE/MAE on held-out set ───────────────────────────────────────────────
+# ── CF RMSE/MAE on held-out set (sklearn TruncatedSVD) ───────────────────────
 def evaluate_cf_rmse() -> dict:
+    """
+    Evaluates the TruncatedSVD collaborative filtering model.
+
+    Approach:
+      1. Load ratings from SQLite.
+      2. 80/20 train/test split (random rows).
+      3. Reconstruct the training user-item matrix.
+      4. Derive user latent factors: U = train_mat @ V
+         where V = svd.components_.T  (shape: n_movies × n_components).
+      5. Predict rating for each test (user, movie) pair as:
+            rating = dot(user_factor, movie_factor) + RATING_MEAN
+      6. Clip to [0.5, 5.0] and compute RMSE & MAE.
+    """
+    conn = sqlite3.connect(DB_PATH)
     try:
-        from surprise import SVD, Dataset, Reader
-        from surprise.model_selection import train_test_split
-        from surprise import accuracy
-    except ImportError:
-        log.error("scikit-surprise not installed.")
+        ratings_df = pd.read_sql("SELECT userId, movieId, rating FROM ratings", conn)
+    except Exception:
+        log.warning("ratings table not found. Skipping CF RMSE evaluation.")
+        return {}
+    finally:
+        conn.close()
+
+    if ratings_df.empty:
+        log.warning("ratings table is empty. Skipping CF RMSE evaluation.")
         return {}
 
-    conn = sqlite3.connect(DB_PATH)
-    ratings_df = pd.read_sql("SELECT userId, movieId, rating FROM ratings", conn)
-    conn.close()
+    svd_path = MODELS_DIR / "svd_model.pkl"
+    if not svd_path.exists():
+        log.warning("svd_model.pkl not found. Skipping CF RMSE evaluation.")
+        return {}
 
-    reader = Reader(rating_scale=(0.5, 5.0))
-    data = Dataset.load_from_df(ratings_df[["userId", "movieId", "rating"]], reader)
-    trainset, testset = train_test_split(data, test_size=0.2, random_state=42)
+    artifact = joblib.load(svd_path)
+    svd = artifact.get("svd")
+    movie_enc: LabelEncoder = artifact.get("movie_enc")
+    user_enc: LabelEncoder = artifact.get("user_enc")
 
-    model = SVD(n_factors=100, n_epochs=20, lr_all=0.005, reg_all=0.02, random_state=42)
-    model.fit(trainset)
-    predictions = model.test(testset)
+    if svd is None or movie_enc is None or user_enc is None:
+        log.warning("SVD artifact missing required keys. Skipping CF RMSE evaluation.")
+        return {}
 
-    rmse = accuracy.rmse(predictions, verbose=False)
-    mae = accuracy.mae(predictions, verbose=False)
+    # Filter to only users/movies seen during training (known encoder classes)
+    known_users = set(user_enc.classes_)
+    known_movies = set(movie_enc.classes_)
+    ratings_df = ratings_df[
+        ratings_df["userId"].isin(known_users) & ratings_df["movieId"].isin(known_movies)
+    ].copy()
+
+    if len(ratings_df) < 100:
+        log.warning("Too few overlapping ratings (%d) for evaluation. Skipping.", len(ratings_df))
+        return {}
+
+    # 80/20 random split
+    test_df = ratings_df.sample(frac=0.2, random_state=42)
+    train_df = ratings_df.drop(test_df.index)
+
+    # Encode to integer indices
+    train_df = train_df.copy()
+    test_df = test_df.copy()
+    train_df["user_idx"] = user_enc.transform(train_df["userId"])
+    train_df["movie_idx"] = movie_enc.transform(train_df["movieId"])
+    test_df["user_idx"] = user_enc.transform(test_df["userId"])
+    test_df["movie_idx"] = movie_enc.transform(test_df["movieId"])
+
+    n_users = len(user_enc.classes_)
+    n_movies = len(movie_enc.classes_)
+
+    # Build sparse training user-item matrix
+    train_mat = csr_matrix(
+        (train_df["rating"].values.astype(float),
+         (train_df["user_idx"].values, train_df["movie_idx"].values)),
+        shape=(n_users, n_movies),
+    )
+
+    # V: movie latent factors  (n_movies × n_components)
+    V = svd.components_.T          # shape: (n_movies, n_components)
+    # U: derive user latent factors from training interactions
+    user_factors = train_mat.dot(V)  # shape: (n_users, n_components)
+
+    # Bias: shift predictions around the mean rating
+    RATING_MEAN = float(train_df["rating"].mean())
+
+    # Predict ratings for test pairs
+    u_idx = test_df["user_idx"].values
+    m_idx = test_df["movie_idx"].values
+    predicted = np.einsum("ij,ij->i", user_factors[u_idx], V[m_idx]) + RATING_MEAN
+    predicted = np.clip(predicted, 0.5, 5.0)
+
+    actual = test_df["rating"].values.astype(float)
+    rmse = float(np.sqrt(np.mean((predicted - actual) ** 2)))
+    mae = float(np.mean(np.abs(predicted - actual)))
+    log.info(
+        "CF RMSE: %.4f  |  MAE: %.4f  (test set: %d ratings)",
+        rmse, mae, len(test_df),
+    )
     return {"RMSE": round(rmse, 4), "MAE": round(mae, 4)}
 
 
@@ -114,7 +186,7 @@ def precision_recall_at_k(cosine_sim, movie_indices, num_samples: int = 200) -> 
         if len(tmdb_ids) < 2:
             continue
 
-        seed_id = tmdb_ids[0]       # movie to base recommendations on
+        seed_id = tmdb_ids[0]         # movie to base recommendations on
         held_out = set(tmdb_ids[1:])  # ground truth
 
         if seed_id not in movie_indices:
@@ -122,7 +194,7 @@ def precision_recall_at_k(cosine_sim, movie_indices, num_samples: int = 200) -> 
 
         idx = movie_indices[seed_id]
         sim_scores = list(enumerate(cosine_sim[idx]))
-        sim_scores = sorted(sim_scores, key=lambda x: x[1], reverse=True)[1:K+1]
+        sim_scores = sorted(sim_scores, key=lambda x: x[1], reverse=True)[1:K + 1]
         recommended = {idx_to_movie[i] for i, _ in sim_scores if i in idx_to_movie}
 
         hits = recommended & held_out
@@ -145,7 +217,7 @@ def catalog_coverage(cosine_sim, movie_indices, sample_size: int = 500) -> dict:
     for mid in sampled:
         idx = movie_indices[mid]
         sim_scores = list(enumerate(cosine_sim[idx]))
-        top = sorted(sim_scores, key=lambda x: x[1], reverse=True)[1:K+1]
+        top = sorted(sim_scores, key=lambda x: x[1], reverse=True)[1:K + 1]
         for i, _ in top:
             if i in idx_to_movie:
                 recommended_set.add(idx_to_movie[i])
@@ -161,7 +233,7 @@ def main():
         return
 
     log.info("Loading artifacts…")
-    cosine_sim, movie_indices, known_cf_ids, svd_model = load_artifacts()
+    cosine_sim, movie_indices, known_cf_ids, svd_artifact = load_artifacts()
 
     results = {}
 

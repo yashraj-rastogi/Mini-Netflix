@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Play, UserPlus, ChevronRight } from "lucide-react";
@@ -9,7 +9,27 @@ const Welcome: React.FC = () => {
   const navigate = useNavigate();
   const [_hoveredCard, setHoveredCard] = useState<"guest" | "register" | null>(null);
 
-  // Reserved for future poster-strip background animation
+  // ── Mouse parallax state ─────────────────────────────────────────
+  const [mouse, setMouse] = useState({ x: 0, y: 0 });
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleMove = (e: MouseEvent) => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      // Normalise to [-1, 1]
+      setMouse({
+        x: (e.clientX / w - 0.5) * 2,
+        y: (e.clientY / h - 0.5) * 2,
+      });
+    };
+    window.addEventListener("mousemove", handleMove);
+    return () => window.removeEventListener("mousemove", handleMove);
+  }, []);
+
+  // Parallax offset — moves up to ±18px on each axis
+  const parallaxX = mouse.x * 18;
+  const parallaxY = mouse.y * 18;
 
   const handleGuest = () => {
     continueAsGuest();
@@ -21,51 +41,91 @@ const Welcome: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center relative overflow-hidden">
+    <div
+      ref={containerRef}
+      className="min-h-screen flex flex-col items-center justify-center relative overflow-hidden"
+    >
 
-      {/* ── Poster wall background ─────────────────────────────────── */}
-      <div className="absolute inset-0 z-0">
-        <img
-          src="/poster-wall.jpg"
-          alt=""
-          role="presentation"
-          className="w-full h-full object-cover object-center"
-          style={{ opacity: 0.22 }}
-        />
-      </div>
+      {/* ── Poster wall — Ken Burns + mouse parallax ───────────────── */}
+      <motion.div
+        className="absolute z-0"
+        style={{
+          // Slightly oversized so scale + parallax never reveals edges
+          inset: "-40px",
+        }}
+        // Ken Burns: slow zoom-in + gentle drift, loops forever
+        animate={{
+          scale: [1, 1.07, 1.03, 1],
+          x: [0, -12, 8, 0],
+          y: [0, -8, 6, 0],
+        }}
+        transition={{
+          duration: 24,
+          ease: "easeInOut",
+          repeat: Infinity,
+          repeatType: "loop",
+        }}
+      >
+        {/* Mouse parallax wrapper — immediate, spring-smooth */}
+        <motion.div
+          className="w-full h-full"
+          animate={{ x: parallaxX, y: parallaxY }}
+          transition={{ type: "spring", stiffness: 60, damping: 20, mass: 0.8 }}
+        >
+          <img
+            src="/poster-wall.jpg"
+            alt=""
+            role="presentation"
+            className="w-full h-full object-cover object-center"
+            style={{ opacity: 0.28 }}
+          />
+        </motion.div>
+      </motion.div>
 
-      {/* ── Colour overlays on top of the poster wall ─────────────── */}
+      {/* ── Netflix-red breathing glow behind the cards ────────────── */}
+      <motion.div
+        className="absolute z-0 rounded-full pointer-events-none"
+        style={{
+          width: "700px",
+          height: "700px",
+          top: "50%",
+          left: "50%",
+          transform: "translate(-50%, -50%)",
+          background:
+            "radial-gradient(circle, rgba(229,9,20,0.18) 0%, rgba(229,9,20,0.04) 55%, transparent 75%)",
+          filter: "blur(40px)",
+        }}
+        animate={{ scale: [1, 1.12, 1], opacity: [0.7, 1, 0.7] }}
+        transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
+      />
+
+      {/* ── Colour overlays ─────────────────────────────────────────── */}
       {/* Dark vignette from all edges */}
       <div
         className="absolute inset-0 z-0"
         style={{
           background:
-            "radial-gradient(ellipse at center, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0.82) 100%)",
+            "radial-gradient(ellipse at center, rgba(0,0,0,0.2) 0%, rgba(0,0,0,0.78) 100%)",
         }}
       />
-      {/* Bottom-to-top fade so cards sit on solid dark ground */}
+      {/* Bottom-to-top fade */}
       <div
         className="absolute bottom-0 left-0 right-0 h-64 z-0"
-        style={{
-          background: "linear-gradient(to top, #141414 10%, transparent 100%)",
-        }}
+        style={{ background: "linear-gradient(to top, #141414 10%, transparent 100%)" }}
       />
       {/* Top fade */}
       <div
         className="absolute top-0 left-0 right-0 h-32 z-0"
-        style={{
-          background: "linear-gradient(to bottom, #141414 0%, transparent 100%)",
-        }}
+        style={{ background: "linear-gradient(to bottom, #141414 0%, transparent 100%)" }}
       />
 
-      {/* ── Logo ──────────────────────────────────────────────────── */}
+      {/* ── Logo ────────────────────────────────────────────────────── */}
       <motion.div
         className="relative z-10 text-center mb-14"
         initial={{ opacity: 0, y: -30 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7 }}
       >
-        {/* Main title — Montserrat, two-tone */}
         <h1
           className="font-display font-black tracking-tight leading-none"
           style={{ fontSize: "clamp(2.8rem, 8vw, 5.5rem)" }}
@@ -79,7 +139,7 @@ const Welcome: React.FC = () => {
         </p>
       </motion.div>
 
-      {/* ── Cards ─────────────────────────────────────────────────── */}
+      {/* ── Cards ───────────────────────────────────────────────────── */}
       <motion.div
         className="relative z-10 flex flex-col md:flex-row gap-5 px-4 w-full max-w-2xl"
         initial={{ opacity: 0, y: 30 }}
@@ -147,7 +207,7 @@ const Welcome: React.FC = () => {
         </motion.button>
       </motion.div>
 
-      {/* ── Footer tagline ─────────────────────────────────────────── */}
+      {/* ── Footer tagline ───────────────────────────────────────────── */}
       <motion.p
         className="relative z-10 mt-10 text-netflix-muted text-xs"
         initial={{ opacity: 0 }}
